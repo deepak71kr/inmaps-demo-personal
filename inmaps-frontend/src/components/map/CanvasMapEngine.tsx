@@ -9,7 +9,8 @@ export default function CanvasMapEngine() {
   const { 
     x, y, scale, mapData, mapBounds, isLoading, error, 
     fetchMapData, setTransform, zoomIn, zoomOut, 
-    selectRoom, selectedRoom, activeRoute 
+    selectRoom, selectedRoom, activeRoute, userLocationNode,
+    directions, currentStepIndex // <--- ADD THESE TWO!
   } = useMapStore();
 
   const [isDragging, setIsDragging] = useState(false);
@@ -134,36 +135,108 @@ export default function CanvasMapEngine() {
       }
     });
 
-    // --- DRAW ACTIVE ROUTE ---
-    if (activeRoute && activeRoute.length > 0) {
-      ctx.beginPath();
-      ctx.moveTo(activeRoute[0].x * BASE_SCALE, flipY(activeRoute[0].y) * BASE_SCALE);
+    // --- DRAW ACTIVE ROUTE (SPLIT BY TIME) ---
+    // Ensure we have a route, directions, and a valid step index
+    if (activeRoute && activeRoute.length > 0 && directions && directions.length > 0) {
       
-      for (let i = 1; i < activeRoute.length; i++) {
-        ctx.lineTo(activeRoute[i].x * BASE_SCALE, flipY(activeRoute[i].y) * BASE_SCALE);
-      }
-      
-      ctx.lineWidth = 4 / scale;
-      ctx.strokeStyle = '#2563eb'; 
-      ctx.lineCap = 'round';
-      ctx.lineJoin = 'round';
-      ctx.setLineDash([8 / scale, 6 / scale]);
-      ctx.stroke();
-      ctx.setLineDash([]); 
+      // Protect against out-of-bounds index
+      const safeStepIndex = Math.min(currentStepIndex || 0, directions.length - 1);
+      const splitIndex = directions[safeStepIndex].nodeIndex;
 
+      // 1. DRAW VISITED PATH (The Past: Solid Gray)
+      if (splitIndex > 0) {
+        ctx.beginPath();
+        ctx.moveTo(activeRoute[0].x * BASE_SCALE, flipY(activeRoute[0].y) * BASE_SCALE);
+        for (let i = 1; i <= splitIndex; i++) {
+          ctx.lineTo(activeRoute[i].x * BASE_SCALE, flipY(activeRoute[i].y) * BASE_SCALE);
+        }
+        ctx.lineWidth = 4 / scale;
+        ctx.strokeStyle = '#9ca3af'; // Gray
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.stroke();
+      }
+
+      // 2. DRAW UPCOMING PATH (The Future: Dashed Blue)
+      if (splitIndex < activeRoute.length - 1) {
+        ctx.beginPath();
+        ctx.moveTo(activeRoute[splitIndex].x * BASE_SCALE, flipY(activeRoute[splitIndex].y) * BASE_SCALE);
+        for (let i = splitIndex + 1; i < activeRoute.length; i++) {
+          ctx.lineTo(activeRoute[i].x * BASE_SCALE, flipY(activeRoute[i].y) * BASE_SCALE);
+        }
+        ctx.lineWidth = 4 / scale;
+        ctx.strokeStyle = '#2563eb'; // Blue
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.setLineDash([8 / scale, 6 / scale]);
+        ctx.stroke();
+        ctx.setLineDash([]); // Reset dashes for other drawings
+      }
+
+      // 3. DRAW DESTINATION DOT (Red Pin)
       const destination = activeRoute[activeRoute.length - 1];
       ctx.beginPath();
       ctx.arc(destination.x * BASE_SCALE, flipY(destination.y) * BASE_SCALE, 6 / scale, 0, Math.PI * 2);
-      ctx.fillStyle = '#2563eb';
+      ctx.fillStyle = '#dc2626'; // Red
       ctx.fill();
       ctx.strokeStyle = '#ffffff';
       ctx.lineWidth = 2 / scale;
       ctx.stroke();
+
+      // 4. DRAW THE DYNAMIC "YOU ARE HERE / STEP" MARKER
+      const stepNode = directions[safeStepIndex];
+      const stepX = stepNode.x * BASE_SCALE;
+      const stepY = flipY(stepNode.y) * BASE_SCALE;
+
+      // Glowing aura
+      ctx.beginPath();
+      ctx.arc(stepX, stepY, 14 / scale, 0, Math.PI * 2);
+      ctx.fillStyle = 'rgba(37, 99, 235, 0.25)';
+      ctx.fill();
+
+      // Solid dot
+      ctx.beginPath();
+      ctx.arc(stepX, stepY, 6 / scale, 0, Math.PI * 2);
+      ctx.fillStyle = '#2563eb';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2.5 / scale;
+      ctx.stroke();
+    } 
+    // --- DRAW STATIC "YOU ARE HERE" MARKER (ONLY WHEN NOT ROUTING) ---
+    else if (userLocationNode) {
+      // Extract coordinates from the string (e.g., "node_12_0" -> x: 12, y: 0)
+      const parts = userLocationNode.split('_');
+      if (parts.length === 3) {
+        const userX = parseFloat(parts[1]);
+        const userY = parseFloat(parts[2]);
+
+        const drawX = userX * BASE_SCALE;
+        const drawY = flipY(userY) * BASE_SCALE;
+
+        // Draw a glowing aura
+        ctx.beginPath();
+        ctx.arc(drawX, drawY, 12 / scale, 0, Math.PI * 2);
+        ctx.fillStyle = 'rgba(37, 99, 235, 0.2)'; // Light blue pulse
+        ctx.fill();
+
+        // Draw the solid inner dot
+        ctx.beginPath();
+        ctx.arc(drawX, drawY, 5 / scale, 0, Math.PI * 2);
+        ctx.fillStyle = '#2563eb'; // Deep blue
+        ctx.fill();
+        
+        // Add a white border to make it pop
+        ctx.lineWidth = 2 / scale;
+        ctx.strokeStyle = '#ffffff';
+        ctx.stroke();
+      }
     }
 
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-  }, [x, y, scale, mapData, mapBounds, selectedRoom, activeRoute]);
-
+    
+  // VITAL FIX: Added directions, currentStepIndex, and userLocationNode to dependencies!
+  }, [x, y, scale, mapData, mapBounds, selectedRoom, activeRoute, directions, currentStepIndex, userLocationNode]);
   // --- RAYCASTER HELPER ---
   const getRoomAtPointer = (clientX: number, clientY: number): Room | null => {
     if (!mapData || !mapBounds || !canvasRef.current) return null;
