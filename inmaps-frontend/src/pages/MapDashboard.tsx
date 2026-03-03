@@ -4,6 +4,7 @@ import SidebarDrawer from "../components/layout/SidebarDrawer";
 import BottomSheet from "../components/ui/BottomSheet";
 import MapControls from "../components/map/MapControls";
 import CanvasMapEngine from "../components/map/CanvasMapEngine";
+import RoomDetailCard from "../components/ui/RoomDetailCard"; // <-- Import it
 
 export default function MapDashboard() {
   const [isSidebarOpen, setIsSidebarOpen] = useState(false);
@@ -22,6 +23,10 @@ export default function MapDashboard() {
       </div>
 
       <MapControls />
+      
+      {/* --- ADD THE CARD HERE --- */}
+      <RoomDetailCard />
+
       <BottomSheet />
     </div>
   );

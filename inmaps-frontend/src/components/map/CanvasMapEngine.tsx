@@ -1,15 +1,20 @@
 import { useEffect, useRef, useState } from 'react';
-import { useMapStore} from '../../store/useMapStore';
+import { useMapStore } from '../../store/useMapStore';
 import type { Room, Edge } from '../../store/useMapStore';
 import { CircleNotch } from '@phosphor-icons/react';
 
 export default function CanvasMapEngine() {
   const canvasRef = useRef<HTMLCanvasElement>(null);
-  const { x, y, scale, mapData, isLoading, error, fetchMapData, setTransform, zoomIn, zoomOut, selectRoom, selectedRoom } = useMapStore();
+  
+  const { 
+    x, y, scale, mapData, mapBounds, isLoading, error, 
+    fetchMapData, setTransform, zoomIn, zoomOut, 
+    selectRoom, selectedRoom, activeRoute 
+  } = useMapStore();
 
   const [isDragging, setIsDragging] = useState(false);
   const [lastPos, setLastPos] = useState({ x: 0, y: 0 });
-  const [draggedDistance, setDraggedDistance] = useState(0); // Used to differentiate a click from a drag
+  const [draggedDistance, setDraggedDistance] = useState(0);
 
   const BASE_SCALE = 14; 
 
@@ -25,8 +30,9 @@ export default function CanvasMapEngine() {
     );
   };
 
+  // --- RENDERING LOOP ---
   useEffect(() => {
-    if (!mapData || mapData.length === 0) return;
+    if (!mapData || !mapBounds || mapData.length === 0) return;
 
     const canvas = canvasRef.current;
     if (!canvas) return;
@@ -41,20 +47,17 @@ export default function CanvasMapEngine() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.scale(dpr, dpr);
 
-    let mapMinX = Infinity, mapMaxX = -Infinity, mapMinY = Infinity, mapMaxY = -Infinity;
-    mapData.forEach(room => {
-      room.edges.forEach(edge => {
-        mapMinX = Math.min(mapMinX, edge[0][0], edge[1][0]);
-        mapMaxX = Math.max(mapMaxX, edge[0][0], edge[1][0]);
-        mapMinY = Math.min(mapMinY, edge[0][1], edge[1][1]);
-        mapMaxY = Math.max(mapMaxY, edge[0][1], edge[1][1]);
-      });
-    });
+    const { mapMinX, mapMaxX, mapMinY, mapMaxY } = mapBounds;
+
+    // --- MATH FIX: Helper to flip Y to First Quadrant ---
+    const flipY = (mathY: number) => mapMaxY - mathY;
 
     const mapWidth = (mapMaxX - mapMinX) * BASE_SCALE;
     const mapHeight = (mapMaxY - mapMinY) * BASE_SCALE;
+    
+    // Because we flipped Y, the visual mapMinY is always 0.
     const baseOffsetX = (canvas.width / dpr - mapWidth) / 2 - (mapMinX * BASE_SCALE);
-    const baseOffsetY = (canvas.height / dpr - mapHeight) / 2 - (mapMinY * BASE_SCALE); 
+    const baseOffsetY = (canvas.height / dpr - mapHeight) / 2; 
 
     ctx.translate(baseOffsetX + x, baseOffsetY + y);
     ctx.translate(mapWidth / 2, mapHeight / 2);
@@ -72,26 +75,29 @@ export default function CanvasMapEngine() {
         rMaxY = Math.max(rMaxY, edge[0][1], edge[1][1]);
       });
 
-      // Highlight logic!
       const isSelected = selectedRoom?.roomId === room.roomId;
       
-      if (isSelected) {
-        ctx.fillStyle = room.color; // Solid color for selected
-      } else {
-        ctx.fillStyle = room.color + '66'; // Translucent for unselected
-      }
-      
-      ctx.fillRect(rMinX * BASE_SCALE, rMinY * BASE_SCALE, (rMaxX - rMinX) * BASE_SCALE, (rMaxY - rMinY) * BASE_SCALE);
+      // Calculate drawing coordinates (Top-Left Origin format)
+      const drawX = rMinX * BASE_SCALE;
+      const drawY = flipY(rMaxY) * BASE_SCALE; // rMaxY is highest in math, so it's lowest visually (top)
+      const drawW = (rMaxX - rMinX) * BASE_SCALE;
+      const drawH = (rMaxY - rMinY) * BASE_SCALE;
+
+      ctx.fillStyle = isSelected ? room.color : room.color + '66'; 
+      ctx.fillRect(drawX, drawY, drawW, drawH);
 
       if (room.type === 'staircase') {
         ctx.save();
         ctx.beginPath();
-        ctx.rect(rMinX * BASE_SCALE, rMinY * BASE_SCALE, (rMaxX - rMinX) * BASE_SCALE, (rMaxY - rMinY) * BASE_SCALE);
+        ctx.rect(drawX, drawY, drawW, drawH);
         ctx.clip(); 
         ctx.beginPath();
-        for (let stepY = rMinY * BASE_SCALE; stepY < rMaxY * BASE_SCALE; stepY += (6 * scale)) {
-          ctx.moveTo(rMinX * BASE_SCALE, stepY);
-          ctx.lineTo(rMaxX * BASE_SCALE, stepY);
+        
+        const stepSize = 6 * scale / BASE_SCALE;
+        for (let step = rMinY; step < rMaxY; step += stepSize) {
+          const screenStepY = flipY(step) * BASE_SCALE;
+          ctx.moveTo(rMinX * BASE_SCALE, screenStepY);
+          ctx.lineTo(rMaxX * BASE_SCALE, screenStepY);
         }
         ctx.lineWidth = 1 / scale;
         ctx.strokeStyle = isSelected ? 'rgba(255,255,255,0.8)' : '#ffffff'; 
@@ -101,9 +107,8 @@ export default function CanvasMapEngine() {
 
       room.edges.forEach(edge => {
         ctx.beginPath();
-        ctx.moveTo(edge[0][0] * BASE_SCALE, edge[0][1] * BASE_SCALE);
-        ctx.lineTo(edge[1][0] * BASE_SCALE, edge[1][1] * BASE_SCALE);
-        
+        ctx.moveTo(edge[0][0] * BASE_SCALE, flipY(edge[0][1]) * BASE_SCALE);
+        ctx.lineTo(edge[1][0] * BASE_SCALE, flipY(edge[1][1]) * BASE_SCALE);
         ctx.lineCap = "round";
         
         if (isGlassEdge(edge, room.glassEdges)) {
@@ -111,13 +116,13 @@ export default function CanvasMapEngine() {
           ctx.strokeStyle = isSelected ? '#ffffff' : '#9ca3af'; 
         } else {
           ctx.lineWidth = 4 / scale;
-          ctx.strokeStyle = isSelected ? '#1e3a8a' : '#1f2937'; // Dark blue walls when selected
+          ctx.strokeStyle = isSelected ? '#1e3a8a' : '#1f2937'; 
         }
         ctx.stroke();
       });
 
       const midX = ((rMinX + rMaxX) / 2) * BASE_SCALE;
-      const midY = ((rMinY + rMaxY) / 2) * BASE_SCALE;
+      const midY = flipY((rMinY + rMaxY) / 2) * BASE_SCALE;
       
       ctx.fillStyle = isSelected ? "#ffffff" : "#1f2937";
       ctx.font = `bold ${10 / scale}px Inter, sans-serif`; 
@@ -129,89 +134,104 @@ export default function CanvasMapEngine() {
       }
     });
 
+    // --- DRAW ACTIVE ROUTE ---
+    if (activeRoute && activeRoute.length > 0) {
+      ctx.beginPath();
+      ctx.moveTo(activeRoute[0].x * BASE_SCALE, flipY(activeRoute[0].y) * BASE_SCALE);
+      
+      for (let i = 1; i < activeRoute.length; i++) {
+        ctx.lineTo(activeRoute[i].x * BASE_SCALE, flipY(activeRoute[i].y) * BASE_SCALE);
+      }
+      
+      ctx.lineWidth = 4 / scale;
+      ctx.strokeStyle = '#2563eb'; 
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.setLineDash([8 / scale, 6 / scale]);
+      ctx.stroke();
+      ctx.setLineDash([]); 
+
+      const destination = activeRoute[activeRoute.length - 1];
+      ctx.beginPath();
+      ctx.arc(destination.x * BASE_SCALE, flipY(destination.y) * BASE_SCALE, 6 / scale, 0, Math.PI * 2);
+      ctx.fillStyle = '#2563eb';
+      ctx.fill();
+      ctx.strokeStyle = '#ffffff';
+      ctx.lineWidth = 2 / scale;
+      ctx.stroke();
+    }
+
     ctx.setTransform(1, 0, 0, 1, 0, 0);
-  }, [x, y, scale, mapData, selectedRoom]);
+  }, [x, y, scale, mapData, mapBounds, selectedRoom, activeRoute]);
 
-  // --- THE RAYCASTER MATH (FIXED) ---
-  const handleCanvasClick = (clientX: number, clientY: number) => {
-    if (!mapData) return;
-    const canvas = canvasRef.current;
-    if (!canvas) return;
-
-    // 1. Get CSS pixels of the click
-    const rect = canvas.getBoundingClientRect();
+  // --- RAYCASTER HELPER ---
+  const getRoomAtPointer = (clientX: number, clientY: number): Room | null => {
+    if (!mapData || !mapBounds || !canvasRef.current) return null;
+    
+    const rect = canvasRef.current.getBoundingClientRect();
     const xOnCanvas = clientX - rect.left;
     const yOnCanvas = clientY - rect.top;
 
-    // 2. Recalculate the exact boundaries used in the draw loop
-    let mapMinX = Infinity, mapMaxX = -Infinity, mapMinY = Infinity, mapMaxY = -Infinity;
-    mapData.forEach(room => {
-      room.edges.forEach(edge => {
-        mapMinX = Math.min(mapMinX, edge[0][0], edge[1][0]);
-        mapMaxX = Math.max(mapMaxX, edge[0][0], edge[1][0]);
-        mapMinY = Math.min(mapMinY, edge[0][1], edge[1][1]);
-        mapMaxY = Math.max(mapMaxY, edge[0][1], edge[1][1]);
-      });
-    });
-
+    const { mapMinX, mapMaxX, mapMinY, mapMaxY } = mapBounds;
     const mapWidth = (mapMaxX - mapMinX) * BASE_SCALE;
     const mapHeight = (mapMaxY - mapMinY) * BASE_SCALE;
     const baseOffsetX = (rect.width - mapWidth) / 2 - (mapMinX * BASE_SCALE);
-    const baseOffsetY = (rect.height - mapHeight) / 2 - (mapMinY * BASE_SCALE);
+    const baseOffsetY = (rect.height - mapHeight) / 2; // Fixed
 
-    // 3. Reverse the Algebra! (Undo pan, undo center-zoom, undo base scale)
     const rawX = ((xOnCanvas - baseOffsetX - x - mapWidth / 2) / scale) + mapWidth / 2;
     const rawY = ((yOnCanvas - baseOffsetY - y - mapHeight / 2) / scale) + mapHeight / 2;
 
     const mapGridX = rawX / BASE_SCALE;
-    const mapGridY = rawY / BASE_SCALE;
-
-    // 4. Raycasting: Even-Odd Rule
-    let clickedRoom: Room | null = null;
+    const visualGridY = rawY / BASE_SCALE;
+    
+    // --- MATH FIX: Convert Visual Y back to First Quadrant Y ---
+    const mapGridY = mapMaxY - visualGridY;
 
     for (const room of mapData) {
       if (!room.edges || room.edges.length === 0) continue;
-
       let isInside = false;
       for (let i = 0; i < room.edges.length; i++) {
         const p1 = room.edges[i][0];
         const p2 = room.edges[i][1];
-        
         const intersect = ((p1[1] > mapGridY) !== (p2[1] > mapGridY)) &&
             (mapGridX < (p2[0] - p1[0]) * (mapGridY - p1[1]) / (p2[1] - p1[1]) + p1[0]);
-            
         if (intersect) isInside = !isInside;
       }
-
-      if (isInside) {
-        clickedRoom = room;
-        break; 
-      }
+      if (isInside) return room;
     }
-
-    selectRoom(clickedRoom); 
+    return null;
   };
 
+ // --- EVENT HANDLERS ---
   const handlePointerDown = (e: React.PointerEvent) => {
     setIsDragging(true);
     setLastPos({ x: e.clientX, y: e.clientY });
-    setDraggedDistance(0);
+    setDraggedDistance(0); // Reset distance tracking on a new click
   };
 
   const handlePointerMove = (e: React.PointerEvent) => {
-    if (!isDragging) return;
+    if (!isDragging) return; // Removed the hover logic entirely
+    
+    // Track how far the mouse has dragged
     const dx = e.clientX - lastPos.x;
     const dy = e.clientY - lastPos.y;
     setDraggedDistance(prev => prev + Math.abs(dx) + Math.abs(dy));
+    
+    // Pan the map
     setTransform(x + dx, y + dy);
     setLastPos({ x: e.clientX, y: e.clientY });
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
     setIsDragging(false);
-    // If the user barely moved the mouse, count it as a click instead of a drag
+    
+    // If the mouse barely moved, treat it as a deliberate click
     if (draggedDistance < 5) {
-      handleCanvasClick(e.clientX, e.clientY);
+      const clickedRoom = getRoomAtPointer(e.clientX, e.clientY);
+      
+      // If they clicked a room, it selects it. 
+      // If they clicked empty space, it passes 'null' and dismisses the card!
+      selectRoom(clickedRoom); 
     }
   };
 
@@ -226,7 +246,7 @@ export default function CanvasMapEngine() {
   return (
     <canvas 
       ref={canvasRef} 
-      className={`w-full h-full ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+      className={`w-full h-full outline-none ${isDragging ? 'cursor-grabbing' : 'cursor-grab'}`}
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}

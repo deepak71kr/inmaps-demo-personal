@@ -14,6 +14,13 @@
   --color-inmaps-active-route: #2563eb;
 
   --blur-glass: 12px;
+
+  /* added for animation utility */
+  --animate-fade-in: fade-in 0.2s cubic-bezier(0.16, 1, 0.3, 1);
+  @keyframes fade-in {
+    from { opacity: 0; transform: translate(-50%, -45%) scale(0.95); }
+    to { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+  }
 }
 
 @layer base {

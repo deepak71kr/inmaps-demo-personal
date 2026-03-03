@@ -16,6 +16,7 @@ export interface IFloor extends Document {
     color: string;
     type: string; // 'office', 'staircase', 'washroom', etc.
     capacity?: number;
+    entryNode: { type: String },
     edges: Edge[];
     glassEdges: Edge[];
   }[];
@@ -52,6 +53,7 @@ const FloorSchema: Schema = new Schema({
     color: { type: String, required: true },
     type: { type: String, required: true },
     capacity: { type: Number },
+    entryNode: { type: String },
     // Storing arrays of coordinate arrays: [[[x,y], [x,y]], ...]
     edges: { type: [[[Number]]], default: [] },
     glassEdges: { type: [[[Number]]], default: [] }
